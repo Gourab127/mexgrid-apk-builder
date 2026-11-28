@@ -42,7 +42,6 @@ jobs:
         with:
           java-version: "17"
           distribution: "temurin"
-          cache: "gradle"
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -117,7 +116,6 @@ jobs:
         shell: bash
         run: |
           if [ ! -f "app/build.gradle" ] && [ ! -f "app/build.gradle.kts" ]; then
-            echo "No existing Android project found. Scaffolding minimal Android WebView project..."
             mkdir -p app/src/main/java/com/mexgrid/webviewapp app/src/main/res/values app/src/main/assets gradle/wrapper
 
             cat <<'EOF' > settings.gradle
@@ -199,7 +197,6 @@ jobs:
           EOF
 
             cat <<'EOF' > app/proguard-rules.pro
-          # Add project specific ProGuard rules here.
           EOF
 
             cat <<'EOF' > app/src/main/AndroidManifest.xml
