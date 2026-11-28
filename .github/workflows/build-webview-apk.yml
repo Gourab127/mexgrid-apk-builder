@@ -58,7 +58,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p build_config
-          python3 - <<'EOF'
+          python3 - <<'PYEOF'
           import json, os, re
 
           event_name = os.environ.get("GITHUB_EVENT_NAME", "workflow_dispatch")
@@ -117,20 +117,28 @@ jobs:
               gh_out.write(f"version_name={ver_name}\n")
               gh_out.write(f"version_code={ver_code}\n")
               gh_out.write(f"tag_name=v{ver_name}-vc{ver_code}-{os.environ['GITHUB_RUN_NUMBER']}\n")
-          EOF
+          PYEOF
 
       - name: Scaffold Android WebView project if missing
         shell: bash
         run: |
-          if [ ! -f "app/build.gradle" ] && [ ! -f "app/build.gradle.kts" ]; then
-            mkdir -p app/src/main/java/com/mexgrid/webviewapp app/src/main/res/values app/src/main/assets gradle/wrapper
+          python3 - <<'PYEOF'
+          import os, stat
 
-            cat <<'EOF' > settings.gradle
+          def write_file(path, content):
+              parent = os.path.dirname(path)
+              if parent:
+                  os.makedirs(parent, exist_ok=True)
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(content.lstrip("\n"))
+
+          if not os.path.exists("app/build.gradle") and not os.path.exists("app/build.gradle.kts"):
+              write_file("settings.gradle", """
           rootProject.name = "MexGridWebViewBuilder"
           include ':app'
-          EOF
+          """)
 
-            cat <<'EOF' > build.gradle
+              write_file("build.gradle", """
           buildscript {
               repositories {
                   google()
@@ -149,23 +157,23 @@ jobs:
           task clean(type: Delete) {
               delete rootProject.buildDir
           }
-          EOF
+          """)
 
-            cat <<'EOF' > gradle/wrapper/gradle-wrapper.properties
+              write_file("gradle/wrapper/gradle-wrapper.properties", """
           distributionBase=GRADLE_USER_HOME
           distributionPath=wrapper/dists
-          distributionUrl=https\://services.gradle.org/distributions/gradle-8.2-bin.zip
+          distributionUrl=https\\://services.gradle.org/distributions/gradle-8.2-bin.zip
           zipStoreBase=GRADLE_USER_HOME
           zipStorePath=wrapper/dists
-          EOF
+          """)
 
-            cat <<'EOF' > gradle.properties
+              write_file("gradle.properties", """
           org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
           android.useAndroidX=true
           android.nonTransitiveRClass=true
-          EOF
+          """)
 
-            cat <<'EOF' > app/build.gradle
+              write_file("app/build.gradle", """
           plugins {
               id 'com.android.application'
           }
@@ -201,12 +209,11 @@ jobs:
               implementation 'androidx.appcompat:appcompat:1.6.1'
               implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
           }
-          EOF
+          """)
 
-            cat <<'EOF' > app/proguard-rules.pro
-          EOF
+              write_file("app/proguard-rules.pro", "")
 
-            cat <<'EOF' > app/src/main/AndroidManifest.xml
+              write_file("app/src/main/AndroidManifest.xml", """
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
@@ -234,16 +241,16 @@ jobs:
                   </activity>
               </application>
           </manifest>
-          EOF
+          """)
 
-            cat <<'EOF' > app/src/main/res/values/strings.xml
+              write_file("app/src/main/res/values/strings.xml", """
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
               <string name="app_name">MexGrid App Studio</string>
           </resources>
-          EOF
+          """)
 
-            cat <<'EOF' > app/src/main/java/com/mexgrid/webviewapp/MainActivity.java
+              write_file("app/src/main/java/com/mexgrid/webviewapp/MainActivity.java", """
           package com.mexgrid.webviewapp;
 
           import android.annotation.SuppressLint;
@@ -408,22 +415,20 @@ jobs:
                   }
               }
           }
-          EOF
-          fi
+          """)
 
-          if [ ! -f "gradlew" ]; then
-            cat <<'EOF' > gradlew
+          if not os.path.exists("gradlew"):
+              write_file("gradlew", """
           #!/usr/bin/env sh
           exec gradle "$@"
-          EOF
-            chmod +x gradlew
-          fi
-          EOF
+          """)
+              os.chmod("gradlew", os.stat("gradlew").st_mode | stat.S_IEXEC)
+          PYEOF
 
       - name: Apply app config & assets to Android project
         shell: bash
         run: |
-          python3 - <<'EOF'
+          python3 - <<'PYEOF'
           import json, os, re, shutil
 
           with open("build_config/app_config.json", "r", encoding="utf-8") as f:
@@ -488,7 +493,7 @@ jobs:
                   s = re.sub(r'<string\s+name="app_name">.*?</string>', f'<string name="app_name">{escaped_name}</string>', s, flags=re.DOTALL)
               with open(strings_path, "w", encoding="utf-8") as sf:
                   sf.write(s)
-          EOF
+          PYEOF
 
       - name: Build APK with Gradle
         shell: bash
