@@ -123,7 +123,7 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PYEOF'
-          import os, stat
+          import os
 
           def write_file(path, content):
               parent = os.path.dirname(path)
@@ -157,14 +157,6 @@ jobs:
           task clean(type: Delete) {
               delete rootProject.buildDir
           }
-          """)
-
-              write_file("gradle/wrapper/gradle-wrapper.properties", """
-          distributionBase=GRADLE_USER_HOME
-          distributionPath=wrapper/dists
-          distributionUrl=https\\://services.gradle.org/distributions/gradle-8.2-bin.zip
-          zipStoreBase=GRADLE_USER_HOME
-          zipStorePath=wrapper/dists
           """)
 
               write_file("gradle.properties", """
@@ -416,13 +408,6 @@ jobs:
               }
           }
           """)
-
-          if not os.path.exists("gradlew"):
-              write_file("gradlew", """
-          #!/usr/bin/env sh
-          exec gradle "$@"
-          """)
-              os.chmod("gradlew", os.stat("gradlew").st_mode | stat.S_IEXEC)
           PYEOF
 
       - name: Apply app config & assets to Android project
@@ -498,11 +483,10 @@ jobs:
       - name: Build APK with Gradle
         shell: bash
         run: |
-          if [ -x "./gradlew" ]; then
-            ./gradlew assembleDebug --stacktrace
-          else
-            gradle assembleDebug --stacktrace
-          fi
+          export ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}
+          export ANDROID_SDK_ROOT=$ANDROID_HOME
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/cmdline-tools/tools/bin:$ANDROID_HOME/platform-tools:$PATH"
+          gradle assembleDebug --stacktrace
 
       - name: Prepare APK artifact
         id: apk
