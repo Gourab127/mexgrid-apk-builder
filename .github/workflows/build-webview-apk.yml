@@ -1,0 +1,197 @@
+name: Build WebView APK
+
+on:
+  repository_dispatch:
+    types: [build-webview-apk]
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: "Application Name"
+        required: true
+        default: "MexGrid App Studio"
+      package_name:
+        description: "Android Package Name (applicationId)"
+        required: true
+        default: "com.mexgrid.appstudio"
+      version_name:
+        description: "Version Name"
+        required: true
+        default: "1.0.0"
+      version_code:
+        description: "Version Code (integer)"
+        required: true
+        default: "1"
+      link_url:
+        description: "Target Web / GitHub URL"
+        required: false
+        default: "https://gourab127.github.io/MexGrid-App-Studio/"
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+          cache: "gradle"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Normalize & write build payload
+        id: payload
+        shell: bash
+        run: |
+          mkdir -p build_config
+          python3 - <<'EOF'
+          import json, os, re
+
+          event_name = os.environ.get("GITHUB_EVENT_NAME", "workflow_dispatch")
+          with open(os.environ["GITHUB_EVENT_PATH"], "r", encoding="utf-8") as f:
+              ev = json.load(f)
+
+          if event_name == "repository_dispatch":
+              cp = ev.get("client_payload") or {}
+          else:
+              inp = ev.get("inputs") or {}
+              cp = {
+                  "appName": inp.get("app_name", "MexGrid App Studio"),
+                  "packageName": inp.get("package_name", "com.mexgrid.appstudio"),
+                  "versionName": inp.get("version_name", "1.0.0"),
+                  "versionCode": inp.get("version_code", "1"),
+                  "titleBarColor": "#3F51B5",
+                  "rotation": "Auto Rotate",
+                  "sourceType": "link",
+                  "linkUrl": inp.get("link_url", "https://gourab127.github.io/MexGrid-App-Studio/"),
+                  "htmlCode": "",
+                  "webviewOptions": {}
+              }
+
+          raw_pkg = (cp.get("packageName") or "com.mexgrid.appstudio").strip().lower()
+          pkg = re.sub(r"[^a-z0-9._]", "", raw_pkg)
+          if "." not in pkg or pkg.startswith(".") or pkg.endswith("."):
+              pkg = "com.mexgrid.webviewapp"
+
+          app_name = (cp.get("appName") or "MexGrid App Studio").strip()
+          ver_name = (cp.get("versionName") or "1.0.0").strip()
+          ver_code = re.sub(r"\D", "", str(cp.get("versionCode") or "1")) or "1"
+
+          title_bar_color = (cp.get("titleBarColor") or "#3F51B5").strip()
+          if not re.match(r"^#[0-9A-Fa-f]{6}$", title_bar_color):
+              title_bar_color = "#3F51B5"
+
+          cfg = {
+              "appName": app_name,
+              "packageName": pkg,
+              "versionName": ver_name,
+              "versionCode": int(ver_code),
+              "titleBarColor": title_bar_color,
+              "rotation": cp.get("rotation") or "Auto Rotate",
+              "sourceType": cp.get("sourceType") or "link",
+              "linkUrl": cp.get("linkUrl") or "",
+              "htmlCode": cp.get("htmlCode") or "",
+              "webviewOptions": cp.get("webviewOptions") or {}
+          }
+
+          with open("build_config/app_config.json", "w", encoding="utf-8") as out:
+              json.dump(cfg, out, ensure_ascii=False, indent=2)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as gh_out:
+              gh_out.write(f"app_name={app_name}\n")
+              gh_out.write(f"package_name={pkg}\n")
+              gh_out.write(f"version_name={ver_name}\n")
+              gh_out.write(f"version_code={ver_code}\n")
+              gh_out.write(f"tag_name=v{ver_name}-vc{ver_code}-{os.environ['GITHUB_RUN_NUMBER']}\n")
+          EOF
+
+      - name: Apply config to Android WebView template
+        shell: bash
+        run: |
+          python3 - <<'EOF'
+          import json, os, re
+
+          with open("build_config/app_config.json", "r", encoding="utf-8") as f:
+              cfg = json.load(f)
+
+          # Write assets/index.html if custom HTML code is provided
+          assets_dir = "app/src/main/assets"
+          os.makedirs(assets_dir, exist_ok=True)
+          if cfg.get("sourceType") == "html" and cfg.get("htmlCode"):
+              with open(os.path.join(assets_dir, "index.html"), "w", encoding="utf-8") as hf:
+                  hf.write(cfg["htmlCode"])
+
+          # Update app/build.gradle or app/build.gradle.kts if present
+          for gradle_path in ["app/build.gradle", "app/build.gradle.kts"]:
+              if os.path.exists(gradle_path):
+                  with open(gradle_path, "r", encoding="utf-8") as gf:
+                      g = gf.read()
+                  g = re.sub(r'(applicationId\s*=?\s*["\'])[^"\']+(["\'])', rf'\g<1>{cfg["packageName"]}\g<2>', g)
+                  g = re.sub(r'(versionCode\s*=?\s*)\d+', rf'\g<1>{cfg["versionCode"]}', g)
+                  g = re.sub(r'(versionName\s*=?\s*["\'])[^"\']+(["\'])', rf'\g<1>{cfg["versionName"]}\g<2>', g)
+                  with open(gradle_path, "w", encoding="utf-8") as gf:
+                      gf.write(g)
+
+          # Update res/values/strings.xml if present
+          strings_path = "app/src/main/res/values/strings.xml"
+          if os.path.exists(strings_path):
+              with open(strings_path, "r", encoding="utf-8") as sf:
+                  s = sf.read()
+              escaped_name = (
+                  cfg["appName"]
+                  .replace("&", "&amp;")
+                  .replace("<", "&lt;")
+                  .replace(">", "&gt;")
+                  .replace("'", "\\'")
+              )
+              if re.search(r'<string\s+name="app_name">.*?</string>', s, flags=re.DOTALL):
+                  s = re.sub(r'<string\s+name="app_name">.*?</string>', f'<string name="app_name">{escaped_name}</string>', s, flags=re.DOTALL)
+              with open(strings_path, "w", encoding="utf-8") as sf:
+                  sf.write(s)
+          EOF
+
+      - name: Build APK with Gradle
+        shell: bash
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --stacktrace || ./gradlew assembleDebug --stacktrace
+
+      - name: Prepare APK artifact
+        id: apk
+        shell: bash
+        run: |
+          mkdir -p dist
+          APK_PATH=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "No APK file found in app/build/outputs/apk"
+            exit 1
+          fi
+          SAFE_SLUG=$(echo "${{ steps.payload.outputs.app_name }}" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//')
+          [ -z "$SAFE_SLUG" ] && SAFE_SLUG="mexgrid-app"
+          OUT_NAME="${SAFE_SLUG}-v${{ steps.payload.outputs.version_name }}-vc${{ steps.payload.outputs.version_code }}.apk"
+          cp "$APK_PATH" "dist/${OUT_NAME}"
+          echo "apk_file=dist/${OUT_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${OUT_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ steps.payload.outputs.package_name }}-${{ steps.payload.outputs.version_code }}
+          path: ${{ steps.apk.outputs.apk_file }}
+
+      - name: Publish APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.payload.outputs.tag_name }}
+          name: "${{ steps.payload.outputs.app_name }} v${{ steps.payload.outputs.version_name }} (${{ steps.payload.outputs.version_code }})"
+          files: ${{ steps.apk.outputs.apk_file }}
+          draft: false
+          prerelease: false
