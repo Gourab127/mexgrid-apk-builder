@@ -47,7 +47,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Normalize & write build payload
+      - name: Normalize payload & prepare outputs
         id: payload
         shell: bash
         run: |
@@ -97,7 +97,7 @@ jobs:
               "titleBarColor": title_bar_color,
               "rotation": cp.get("rotation") or "Auto Rotate",
               "sourceType": cp.get("sourceType") or "link",
-              "linkUrl": cp.get("linkUrl") or "",
+              "linkUrl": cp.get("linkUrl") or "https://gourab127.github.io/MexGrid-App-Studio/",
               "htmlCode": cp.get("htmlCode") or "",
               "webviewOptions": cp.get("webviewOptions") or {}
           }
@@ -113,34 +113,366 @@ jobs:
               gh_out.write(f"tag_name=v{ver_name}-vc{ver_code}-{os.environ['GITHUB_RUN_NUMBER']}\n")
           EOF
 
-      - name: Apply config to Android WebView template
+      - name: Scaffold Android WebView project if missing
+        shell: bash
+        run: |
+          if [ ! -f "app/build.gradle" ] && [ ! -f "app/build.gradle.kts" ]; then
+            echo "No existing Android project found. Scaffolding minimal Android WebView project..."
+            mkdir -p app/src/main/java/com/mexgrid/webviewapp app/src/main/res/values app/src/main/assets gradle/wrapper
+
+            cat <<'EOF' > settings.gradle
+          rootProject.name = "MexGridWebViewBuilder"
+          include ':app'
+          EOF
+
+            cat <<'EOF' > build.gradle
+          buildscript {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+              dependencies {
+                  classpath 'com.android.tools.build:gradle:8.2.2'
+              }
+          }
+          allprojects {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          task clean(type: Delete) {
+              delete rootProject.buildDir
+          }
+          EOF
+
+            cat <<'EOF' > gradle/wrapper/gradle-wrapper.properties
+          distributionBase=GRADLE_USER_HOME
+          distributionPath=wrapper/dists
+          distributionUrl=https\://services.gradle.org/distributions/gradle-8.2-bin.zip
+          zipStoreBase=GRADLE_USER_HOME
+          zipStorePath=wrapper/dists
+          EOF
+
+            cat <<'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          EOF
+
+            cat <<'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.mexgrid.webviewapp'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "com.mexgrid.webviewapp"
+                  minSdk 23
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0.0"
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+                  }
+                  debug {
+                      minifyEnabled false
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+              implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
+          }
+          EOF
+
+            cat <<'EOF' > app/proguard-rules.pro
+          # Add project specific ProGuard rules here.
+          EOF
+
+            cat <<'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+              <application
+                  android:allowBackup="true"
+                  android:label="@string/app_name"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.AppCompat.Light.DarkActionBar"
+                  android:usesCleartextTraffic="true">
+
+                  <activity
+                      android:name="com.mexgrid.webviewapp.MainActivity"
+                      android:configChanges="orientation|screenSize|keyboardHidden"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+            cat <<'EOF' > app/src/main/res/values/strings.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">MexGrid App Studio</string>
+          </resources>
+          EOF
+
+            cat <<'EOF' > app/src/main/java/com/mexgrid/webviewapp/MainActivity.java
+          package com.mexgrid.webviewapp;
+
+          import android.annotation.SuppressLint;
+          import android.app.ProgressDialog;
+          import android.content.pm.ActivityInfo;
+          import android.graphics.Color;
+          import android.graphics.drawable.ColorDrawable;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.webkit.PermissionRequest;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import androidx.appcompat.app.ActionBar;
+          import androidx.appcompat.app.AppCompatActivity;
+          import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
+          import org.json.JSONObject;
+          import java.io.InputStream;
+          import java.nio.charset.StandardCharsets;
+
+          public class MainActivity extends AppCompatActivity {
+
+              private WebView webView;
+              private ProgressDialog progressDialog;
+
+              @SuppressLint("SetJavaScriptEnabled")
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  JSONObject cfg = loadConfig();
+                  JSONObject opts = cfg.optJSONObject("webviewOptions") != null
+                          ? cfg.optJSONObject("webviewOptions")
+                          : new JSONObject();
+
+                  // Screen rotation
+                  String rotation = cfg.optString("rotation", "Auto Rotate");
+                  if ("Portrait".equalsIgnoreCase(rotation)) {
+                      setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                  } else if ("Landscape".equalsIgnoreCase(rotation)) {
+                      setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+                  } else {
+                      setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
+                  }
+
+                  // Fullscreen mode
+                  if (opts.optBoolean("fullscreenMode", false)) {
+                      getWindow().setFlags(
+                              WindowManager.LayoutParams.FLAG_FULLSCREEN,
+                              WindowManager.LayoutParams.FLAG_FULLSCREEN
+                      );
+                  }
+
+                  // ActionBar / TitleBar styling
+                  ActionBar ab = getSupportActionBar();
+                  if (ab != null) {
+                      if (opts.optBoolean("hideTitleBar", false)) {
+                          ab.hide();
+                      } else {
+                          ab.show();
+                          String barColor = cfg.optString("titleBarColor", "#3F51B5");
+                          try {
+                              ab.setBackgroundDrawable(new ColorDrawable(Color.parseColor(barColor)));
+                          } catch (Exception ignored) {}
+                      }
+                  }
+
+                  SwipeRefreshLayout swipe = new SwipeRefreshLayout(this);
+                  webView = new WebView(this);
+                  swipe.addView(webView);
+                  setContentView(swipe);
+
+                  boolean allowSwipe = opts.optBoolean("allowSwipingToRefresh", true);
+                  swipe.setEnabled(allowSwipe);
+                  swipe.setOnRefreshListener(() -> {
+                      webView.reload();
+                      swipe.setRefreshing(false);
+                  });
+
+                  WebSettings ws = webView.getSettings();
+                  ws.setJavaScriptEnabled(true);
+                  ws.setDomStorageEnabled(true);
+                  ws.setDatabaseEnabled(true);
+                  ws.setAllowFileAccess(true);
+                  ws.setAllowContentAccess(true);
+
+                  boolean allowZoom = opts.optBoolean("allowZoom", true);
+                  ws.setSupportZoom(allowZoom);
+                  ws.setBuiltInZoomControls(allowZoom);
+                  ws.setDisplayZoomControls(false);
+
+                  boolean pcMode = opts.optBoolean("pcMode", false);
+                  ws.setUseWideViewPort(pcMode || allowZoom);
+                  ws.setLoadWithOverviewMode(pcMode || allowZoom);
+                  if (pcMode) {
+                      ws.setUserAgentString("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+                  }
+
+                  ws.setMediaPlaybackRequiresUserGesture(!opts.optBoolean("allowMediaAutoplay", false));
+
+                  if (!opts.optBoolean("allowLongPress", true)) {
+                      webView.setOnLongClickListener(v -> true);
+                      webView.setLongClickable(false);
+                  }
+
+                  boolean showLoading = opts.optBoolean("showLoadingUi", true);
+                  if (showLoading) {
+                      progressDialog = new ProgressDialog(this);
+                      progressDialog.setMessage("Loading...");
+                      progressDialog.setCancelable(true);
+                      progressDialog.show();
+                  }
+
+                  webView.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public void onPageFinished(WebView view, String url) {
+                          if (progressDialog != null && progressDialog.isShowing()) {
+                              progressDialog.dismiss();
+                          }
+                      }
+                  });
+
+                  webView.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public void onPermissionRequest(PermissionRequest request) {
+                          boolean allowCam = opts.optBoolean("allowUsingCamera", false);
+                          boolean allowMic = opts.optBoolean("allowUsingMicrophone", false);
+                          if (allowCam || allowMic) {
+                              request.grant(request.getResources());
+                          } else {
+                              request.deny();
+                          }
+                      }
+                  });
+
+                  String sourceType = cfg.optString("sourceType", "link");
+                  String linkUrl = cfg.optString("linkUrl", "https://gourab127.github.io/MexGrid-App-Studio/");
+                  if ("html".equalsIgnoreCase(sourceType)) {
+                      webView.loadUrl("file:///android_asset/index.html");
+                  } else {
+                      webView.loadUrl(linkUrl);
+                  }
+              }
+
+              private JSONObject loadConfig() {
+                  try {
+                      InputStream is = getAssets().open("app_config.json");
+                      byte[] buf = new byte[is.available()];
+                      int read = is.read(buf);
+                      is.close();
+                      if (read > 0) {
+                          return new JSONObject(new String(buf, StandardCharsets.UTF_8));
+                      }
+                  } catch (Exception ignored) {}
+                  return new JSONObject();
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (webView != null && webView.canGoBack()) {
+                      webView.goBack();
+                  } else {
+                      super.onBackPressed();
+                  }
+              }
+          }
+          EOF
+          fi
+
+          if [ ! -f "gradlew" ]; then
+            cat <<'EOF' > gradlew
+          #!/usr/bin/env sh
+          exec gradle "$@"
+          EOF
+            chmod +x gradlew
+          fi
+          EOF
+
+      - name: Apply app config & assets to Android project
         shell: bash
         run: |
           python3 - <<'EOF'
-          import json, os, re
+          import json, os, re, shutil
 
           with open("build_config/app_config.json", "r", encoding="utf-8") as f:
               cfg = json.load(f)
 
-          # Write assets/index.html if custom HTML code is provided
           assets_dir = "app/src/main/assets"
           os.makedirs(assets_dir, exist_ok=True)
+          shutil.copyfile("build_config/app_config.json", os.path.join(assets_dir, "app_config.json"))
+
           if cfg.get("sourceType") == "html" and cfg.get("htmlCode"):
               with open(os.path.join(assets_dir, "index.html"), "w", encoding="utf-8") as hf:
                   hf.write(cfg["htmlCode"])
+          else:
+              fallback_html = f"""<!DOCTYPE html>
+          <html><head><meta name="viewport" content="width=device-width,initial-scale=1.0">
+          <meta http-equiv="refresh" content="0;url={cfg.get('linkUrl')}">
+          </head><body><a href="{cfg.get('linkUrl')}">Open App</a></body></html>"""
+              with open(os.path.join(assets_dir, "index.html"), "w", encoding="utf-8") as hf:
+                  hf.write(fallback_html)
 
-          # Update app/build.gradle or app/build.gradle.kts if present
           for gradle_path in ["app/build.gradle", "app/build.gradle.kts"]:
               if os.path.exists(gradle_path):
                   with open(gradle_path, "r", encoding="utf-8") as gf:
                       g = gf.read()
+                  g = re.sub(r'(namespace\s*=?\s*["\'])[^"\']+(["\'])', rf'\g<1>{cfg["packageName"]}\g<2>', g)
                   g = re.sub(r'(applicationId\s*=?\s*["\'])[^"\']+(["\'])', rf'\g<1>{cfg["packageName"]}\g<2>', g)
                   g = re.sub(r'(versionCode\s*=?\s*)\d+', rf'\g<1>{cfg["versionCode"]}', g)
                   g = re.sub(r'(versionName\s*=?\s*["\'])[^"\']+(["\'])', rf'\g<1>{cfg["versionName"]}\g<2>', g)
                   with open(gradle_path, "w", encoding="utf-8") as gf:
                       gf.write(g)
 
-          # Update res/values/strings.xml if present
+          manifest_path = "app/src/main/AndroidManifest.xml"
+          if os.path.exists(manifest_path):
+              with open(manifest_path, "r", encoding="utf-8") as mf:
+                  m = mf.read()
+              m = re.sub(r'android:name="com\.mexgrid\.webviewapp\.MainActivity"', f'android:name="{cfg["packageName"]}.MainActivity"', m)
+              with open(manifest_path, "w", encoding="utf-8") as mf:
+                  mf.write(m)
+
+          java_dir = os.path.join("app/src/main/java", *cfg["packageName"].split("."))
+          os.makedirs(java_dir, exist_ok=True)
+          default_java = "app/src/main/java/com/mexgrid/webviewapp/MainActivity.java"
+          if os.path.exists(default_java):
+              with open(default_java, "r", encoding="utf-8") as jf:
+                  j = jf.read()
+              j = re.sub(r'^package\s+[\w.]+;', f'package {cfg["packageName"]};', j, flags=re.MULTILINE)
+              with open(os.path.join(java_dir, "MainActivity.java"), "w", encoding="utf-8") as jf:
+                  jf.write(j)
+
           strings_path = "app/src/main/res/values/strings.xml"
           if os.path.exists(strings_path):
               with open(strings_path, "r", encoding="utf-8") as sf:
@@ -161,8 +493,11 @@ jobs:
       - name: Build APK with Gradle
         shell: bash
         run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease --stacktrace || ./gradlew assembleDebug --stacktrace
+          if [ -x "./gradlew" ]; then
+            ./gradlew assembleDebug --stacktrace
+          else
+            gradle assembleDebug --stacktrace
+          fi
 
       - name: Prepare APK artifact
         id: apk
