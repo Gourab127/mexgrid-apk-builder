@@ -35,10 +35,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: "17"
           distribution: "temurin"
@@ -248,7 +248,6 @@ jobs:
           import android.graphics.Color;
           import android.graphics.drawable.ColorDrawable;
           import android.os.Bundle;
-          import android.view.View;
           import android.view.WindowManager;
           import android.webkit.PermissionRequest;
           import android.webkit.WebChromeClient;
@@ -277,7 +276,6 @@ jobs:
                           ? cfg.optJSONObject("webviewOptions")
                           : new JSONObject();
 
-                  // Screen rotation
                   String rotation = cfg.optString("rotation", "Auto Rotate");
                   if ("Portrait".equalsIgnoreCase(rotation)) {
                       setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
@@ -287,7 +285,6 @@ jobs:
                       setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
                   }
 
-                  // Fullscreen mode
                   if (opts.optBoolean("fullscreenMode", false)) {
                       getWindow().setFlags(
                               WindowManager.LayoutParams.FLAG_FULLSCREEN,
@@ -295,7 +292,6 @@ jobs:
                       );
                   }
 
-                  // ActionBar / TitleBar styling
                   ActionBar ab = getSupportActionBar();
                   if (ab != null) {
                       if (opts.optBoolean("hideTitleBar", false)) {
