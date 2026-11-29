@@ -51,7 +51,7 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/cmdline-tools/tools/bin:$ANDROID_HOME/platform-tools:$PATH"
           mkdir -p "$ANDROID_HOME"
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-33" "build-tools;33.0.2"
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Normalize payload & prepare outputs
         id: payload
@@ -123,7 +123,7 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PYEOF'
-          import os
+          import os, stat, urllib.request
 
           def write_file(path, content):
               parent = os.path.dirname(path)
@@ -134,30 +134,55 @@ jobs:
 
           if not os.path.exists("app/build.gradle") and not os.path.exists("app/build.gradle.kts"):
               write_file("settings.gradle", """
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
           rootProject.name = "MexGridWebViewBuilder"
           include ':app'
           """)
 
               write_file("build.gradle", """
-          buildscript {
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-              dependencies {
-                  classpath 'com.android.tools.build:gradle:8.1.4'
-              }
-          }
-          allprojects {
-              repositories {
-                  google()
-                  mavenCentral()
-              }
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
           }
           task clean(type: Delete) {
               delete rootProject.buildDir
           }
           """)
+
+              write_file("gradle/wrapper/gradle-wrapper.properties", """
+          distributionBase=GRADLE_USER_HOME
+          distributionPath=wrapper/dists
+          distributionUrl=https\\://services.gradle.org/distributions/gradle-8.7-bin.zip
+          zipStoreBase=GRADLE_USER_HOME
+          zipStorePath=wrapper/dists
+          """)
+
+              os.makedirs("gradle/wrapper", exist_ok=True)
+              jar_url = "https://raw.githubusercontent.com/gradle/gradle/v8.7.0/gradle/wrapper/gradle-wrapper.jar"
+              urllib.request.urlretrieve(jar_url, "gradle/wrapper/gradle-wrapper.jar")
+
+              write_file("gradlew", """
+          #!/usr/bin/env sh
+          set -eu
+          DIRNAME=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+          APP_BASE_NAME=${0##*/}
+          APP_HOME=$DIRNAME
+          CLASSPATH=$APP_HOME/gradle/wrapper/gradle-wrapper.jar
+          exec java -Xmx2048m -classpath "$CLASSPATH" org.gradle.wrapper.GradleWrapperMain "$@"
+          """)
+              os.chmod("gradlew", os.stat("gradlew").st_mode | stat.S_IEXEC)
 
               write_file("gradle.properties", """
           org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
@@ -173,12 +198,12 @@ jobs:
 
           android {
               namespace 'com.mexgrid.webviewapp'
-              compileSdk 33
+              compileSdk 34
 
               defaultConfig {
                   applicationId "com.mexgrid.webviewapp"
                   minSdk 23
-                  targetSdk 33
+                  targetSdk 34
                   versionCode 1
                   versionName "1.0.0"
               }
@@ -481,14 +506,14 @@ jobs:
                   sf.write(s)
           PYEOF
 
-      - name: Build APK with Auto-Heal Engine
+      - name: Build APK with Gradle Wrapper
         shell: bash
         run: |
           export ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}
           export ANDROID_SDK_ROOT=$ANDROID_HOME
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/cmdline-tools/tools/bin:$ANDROID_HOME/platform-tools:$PATH"
 
-          if gradle assembleDebug --no-daemon > /tmp/gradle_attempt1.log 2>&1; then
+          if ./gradlew assembleDebug --no-daemon > /tmp/gradle_attempt1.log 2>&1; then
             echo "Build succeeded on first attempt."
             exit 0
           fi
@@ -496,9 +521,9 @@ jobs:
           echo "First build attempt failed. Running Auto-Heal recovery..."
           rm -rf "$HOME/.gradle/caches/8."* "$HOME/.gradle/caches/9."* app/build build
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-33" "build-tools;33.0.2" >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" >/dev/null 2>&1 || true
 
-          if gradle assembleDebug --no-daemon --refresh-dependencies > /tmp/gradle_attempt2.log 2>&1; then
+          if ./gradlew assembleDebug --no-daemon --refresh-dependencies > /tmp/gradle_attempt2.log 2>&1; then
             echo "Build recovered and succeeded on Auto-Heal attempt."
             exit 0
           fi
