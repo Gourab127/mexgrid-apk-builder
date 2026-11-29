@@ -51,7 +51,7 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/cmdline-tools/tools/bin:$ANDROID_HOME/platform-tools:$PATH"
           mkdir -p "$ANDROID_HOME"
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          sdkmanager "platform-tools" "platforms;android-33" "build-tools;33.0.2"
 
       - name: Normalize payload & prepare outputs
         id: payload
@@ -145,7 +145,7 @@ jobs:
                   mavenCentral()
               }
               dependencies {
-                  classpath 'com.android.tools.build:gradle:8.2.2'
+                  classpath 'com.android.tools.build:gradle:8.1.4'
               }
           }
           allprojects {
@@ -173,12 +173,12 @@ jobs:
 
           android {
               namespace 'com.mexgrid.webviewapp'
-              compileSdk 34
+              compileSdk 33
 
               defaultConfig {
                   applicationId "com.mexgrid.webviewapp"
                   minSdk 23
-                  targetSdk 34
+                  targetSdk 33
                   versionCode 1
                   versionName "1.0.0"
               }
@@ -487,7 +487,7 @@ jobs:
           export ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}
           export ANDROID_SDK_ROOT=$ANDROID_HOME
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/cmdline-tools/tools/bin:$ANDROID_HOME/platform-tools:$PATH"
-          gradle assembleDebug --no-daemon --stacktrace
+          gradle assembleDebug --no-daemon --info
 
       - name: Prepare APK artifact
         id: apk
@@ -495,28 +495,4 @@ jobs:
         run: |
           mkdir -p dist
           APK_PATH=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
-          if [ -z "$APK_PATH" ]; then
-            echo "No APK file found in app/build/outputs/apk"
-            exit 1
-          fi
-          SAFE_SLUG=$(echo "${{ steps.payload.outputs.app_name }}" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//')
-          [ -z "$SAFE_SLUG" ] && SAFE_SLUG="mexgrid-app"
-          OUT_NAME="${SAFE_SLUG}-v${{ steps.payload.outputs.version_name }}-vc${{ steps.payload.outputs.version_code }}.apk"
-          cp "$APK_PATH" "dist/${OUT_NAME}"
-          echo "apk_file=dist/${OUT_NAME}" >> "$GITHUB_OUTPUT"
-          echo "apk_name=${OUT_NAME}" >> "$GITHUB_OUTPUT"
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: apk-${{ steps.payload.outputs.package_name }}-${{ steps.payload.outputs.version_code }}
-          path: ${{ steps.apk.outputs.apk_file }}
-
-      - name: Publish APK to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.payload.outputs.tag_name }}
-          name: "${{ steps.payload.outputs.app_name }} v${{ steps.payload.outputs.version_name }} (${{ steps.payload.outputs.version_code }})"
-          files: ${{ steps.apk.outputs.apk_file }}
-          draft: false
-          prerelease: false
+          if [ -z "$APK_PATH"
