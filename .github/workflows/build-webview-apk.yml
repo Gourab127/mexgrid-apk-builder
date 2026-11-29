@@ -504,7 +504,7 @@ jobs:
           fi
 
           echo "=== AUTO-HEAL DIAGNOSTIC SUMMARY ==="
-          grep -E "(> Task :|FAILURE:|Caused by:|error:|Could not |Failed to )" /tmp/gradle_attempt2.log | tail -n 25 || tail -n 25 /tmp/gradle_attempt2.log
+          tail -n 45 /tmp/gradle_attempt2.log
           exit 1
 
       - name: Prepare APK artifact
