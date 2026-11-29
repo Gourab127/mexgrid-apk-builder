@@ -481,13 +481,31 @@ jobs:
                   sf.write(s)
           PYEOF
 
-      - name: Build APK with Gradle
+      - name: Build APK with Auto-Heal Engine
         shell: bash
         run: |
           export ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}
           export ANDROID_SDK_ROOT=$ANDROID_HOME
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/cmdline-tools/tools/bin:$ANDROID_HOME/platform-tools:$PATH"
-          gradle assembleDebug --no-daemon --info
+
+          if gradle assembleDebug --no-daemon > /tmp/gradle_attempt1.log 2>&1; then
+            echo "Build succeeded on first attempt."
+            exit 0
+          fi
+
+          echo "First build attempt failed. Running Auto-Heal recovery..."
+          rm -rf "$HOME/.gradle/caches/8."* "$HOME/.gradle/caches/9."* app/build build
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-33" "build-tools;33.0.2" >/dev/null 2>&1 || true
+
+          if gradle assembleDebug --no-daemon --refresh-dependencies > /tmp/gradle_attempt2.log 2>&1; then
+            echo "Build recovered and succeeded on Auto-Heal attempt."
+            exit 0
+          fi
+
+          echo "=== AUTO-HEAL DIAGNOSTIC SUMMARY ==="
+          grep -E "(> Task :|FAILURE:|Caused by:|error:|Could not |Failed to )" /tmp/gradle_attempt2.log | tail -n 25 || tail -n 25 /tmp/gradle_attempt2.log
+          exit 1
 
       - name: Prepare APK artifact
         id: apk
@@ -495,4 +513,28 @@ jobs:
         run: |
           mkdir -p dist
           APK_PATH=$(find app/build/outputs/apk -name "*.apk" | head -n 1)
-          if [ -z "$APK_PATH"
+          if [ -z "$APK_PATH" ]; then
+            echo "No APK file found in app/build/outputs/apk"
+            exit 1
+          fi
+          SAFE_SLUG=$(echo "${{ steps.payload.outputs.app_name }}" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-' | sed 's/^-//;s/-$//')
+          [ -z "$SAFE_SLUG" ] && SAFE_SLUG="mexgrid-app"
+          OUT_NAME="${SAFE_SLUG}-v${{ steps.payload.outputs.version_name }}-vc${{ steps.payload.outputs.version_code }}.apk"
+          cp "$APK_PATH" "dist/${OUT_NAME}"
+          echo "apk_file=dist/${OUT_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${OUT_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ steps.payload.outputs.package_name }}-${{ steps.payload.outputs.version_code }}
+          path: ${{ steps.apk.outputs.apk_file }}
+
+      - name: Publish APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.payload.outputs.tag_name }}
+          name: "${{ steps.payload.outputs.app_name }} v${{ steps.payload.outputs.version_name }} (${{ steps.payload.outputs.version_code }})"
+          files: ${{ steps.apk.outputs.apk_file }}
+          draft: false
+          prerelease: false
