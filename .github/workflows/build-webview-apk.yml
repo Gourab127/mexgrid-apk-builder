@@ -84,12 +84,16 @@ jobs:
 
           raw_pkg = (cp.get("packageName") or "com.mexgrid.appstudio").strip().lower()
           pkg = re.sub(r"[^a-z0-9._]", "", raw_pkg)
-          if "." not in pkg or pkg.startswith(".") or pkg.endswith("."):
+          segments = [seg for seg in pkg.split(".") if seg and re.match(r"^[a-z][a-z0-9_]*$", seg)]
+          if len(segments) < 2:
               pkg = "com.mexgrid.webviewapp"
+          else:
+              pkg = ".".join(segments)
 
           app_name = (cp.get("appName") or "MexGrid App Studio").strip()
           ver_name = (cp.get("versionName") or "1.0.0").strip()
-          ver_code = re.sub(r"\D", "", str(cp.get("versionCode") or "1")) or "1"
+          ver_code_digits = re.sub(r"\D", "", str(cp.get("versionCode") or "1"))
+          ver_code = str(max(1, int(ver_code_digits or "1")))
 
           title_bar_color = (cp.get("titleBarColor") or "#3F51B5").strip()
           if not re.match(r"^#[0-9A-Fa-f]{6}$", title_bar_color):
@@ -258,7 +262,7 @@ jobs:
                   android:usesCleartextTraffic="true">
 
                   <activity
-                      android:name="com.mexgrid.webviewapp.MainActivity"
+                      android:name=".MainActivity"
                       android:configChanges="orientation|screenSize|keyboardHidden"
                       android:exported="true">
                       <intent-filter>
@@ -450,7 +454,7 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PYEOF'
-          import json, os, re, shutil
+          import json, os, re, shutil, html
 
           with open("build_config/app_config.json", "r", encoding="utf-8") as f:
               cfg = json.load(f)
@@ -463,10 +467,11 @@ jobs:
               with open(os.path.join(assets_dir, "index.html"), "w", encoding="utf-8") as hf:
                   hf.write(cfg["htmlCode"])
           elif cfg.get("sourceType") == "link":
+              safe_url = html.escape(cfg.get("linkUrl") or "https://gourab127.github.io/MexGrid-App-Studio/", quote=True)
               fallback_html = f"""<!DOCTYPE html>
           <html><head><meta name="viewport" content="width=device-width,initial-scale=1.0">
-          <meta http-equiv="refresh" content="0;url={cfg.get('linkUrl')}">
-          </head><body><a href="{cfg.get('linkUrl')}">Open App</a></body></html>"""
+          <meta http-equiv="refresh" content="0;url={safe_url}">
+          </head><body><a href="{safe_url}">Open App</a></body></html>"""
               with open(os.path.join(assets_dir, "index.html"), "w", encoding="utf-8") as hf:
                   hf.write(fallback_html)
 
@@ -485,33 +490,59 @@ jobs:
           if os.path.exists(manifest_path):
               with open(manifest_path, "r", encoding="utf-8") as mf:
                   m = mf.read()
-              m = re.sub(r'android:name="com\.mexgrid\.webviewapp\.MainActivity"', f'android:name="{cfg["packageName"]}.MainActivity"', m)
+              m = re.sub(
+                  r'android:name="([a-zA-Z0-9_.]*\.)?MainActivity"',
+                  'android:name=".MainActivity"',
+                  m
+              )
               with open(manifest_path, "w", encoding="utf-8") as mf:
                   mf.write(m)
 
-          java_dir = os.path.join("app/src/main/java", *cfg["packageName"].split("."))
-          os.makedirs(java_dir, exist_ok=True)
-          default_java = "app/src/main/java/com/mexgrid/webviewapp/MainActivity.java"
-          if os.path.exists(default_java):
-              with open(default_java, "r", encoding="utf-8") as jf:
-                  j = jf.read()
-              j = re.sub(r'^package\s+[\w.]+;', f'package {cfg["packageName"]};', j, flags=re.MULTILINE)
-              with open(os.path.join(java_dir, "MainActivity.java"), "w", encoding="utf-8") as jf:
-                  jf.write(j)
+          java_root = "app/src/main/java"
+          template_java = os.path.join(java_root, "com/mexgrid/webviewapp/MainActivity.java")
+          java_source = None
+          if os.path.exists(template_java):
+              with open(template_java, "r", encoding="utf-8") as jf:
+                  java_source = jf.read()
+          else:
+              for root_dir, _, files in os.walk(java_root):
+                  if "MainActivity.java" in files:
+                      with open(os.path.join(root_dir, "MainActivity.java"), "r", encoding="utf-8") as jf:
+                          java_source = jf.read()
+                      break
+
+          if java_source:
+              for root_dir, _, files in os.walk(java_root):
+                  for fname in files:
+                      if fname.endswith(".java"):
+                          os.remove(os.path.join(root_dir, fname))
+              for root_dir, dirs, files in os.walk(java_root, topdown=False):
+                  if not dirs and not files and root_dir != java_root:
+                      os.rmdir(root_dir)
+
+              target_java_dir = os.path.join(java_root, *cfg["packageName"].split("."))
+              os.makedirs(target_java_dir, exist_ok=True)
+              updated_java = re.sub(
+                  r'^package\s+[\w.]+;',
+                  f'package {cfg["packageName"]};',
+                  java_source,
+                  flags=re.MULTILINE
+              )
+              with open(os.path.join(target_java_dir, "MainActivity.java"), "w", encoding="utf-8") as jf:
+                  jf.write(updated_java)
 
           strings_path = "app/src/main/res/values/strings.xml"
           if os.path.exists(strings_path):
               with open(strings_path, "r", encoding="utf-8") as sf:
                   s = sf.read()
-              escaped_name = (
-                  cfg["appName"]
-                  .replace("&", "&amp;")
-                  .replace("<", "&lt;")
-                  .replace(">", "&gt;")
-                  .replace("'", "\\'")
-              )
+              xml_escaped = html.escape(cfg["appName"], quote=True).replace("'", "\\'")
               if re.search(r'<string\s+name="app_name">.*?</string>', s, flags=re.DOTALL):
-                  s = re.sub(r'<string\s+name="app_name">.*?</string>', f'<string name="app_name">{escaped_name}</string>', s, flags=re.DOTALL)
+                  s = re.sub(
+                      r'<string\s+name="app_name">.*?</string>',
+                      f'<string name="app_name">{xml_escaped}</string>',
+                      s,
+                      flags=re.DOTALL
+                  )
               with open(strings_path, "w", encoding="utf-8") as sf:
                   sf.write(s)
           PYEOF
@@ -576,26 +607,47 @@ jobs:
           draft: false
           prerelease: false
 
-      - name: Sync new APK URL to Firebase Realtime Database
+      - name: Sync latest built APK metadata to Firebase Realtime Database
         env:
           FIREBASE_DB_URL: ${{ secrets.FIREBASE_DB_URL }}
           FIREBASE_DB_SECRET: ${{ secrets.FIREBASE_DB_SECRET }}
           NEW_APK_URL: ${{ steps.apk.outputs.apk_url }}
           NEW_APP_NAME: ${{ steps.payload.outputs.app_name }}
           NEW_PKG_NAME: ${{ steps.payload.outputs.package_name }}
+          NEW_TAG_NAME: ${{ steps.payload.outputs.tag_name }}
         shell: bash
         run: |
           echo "Generated APK URL: $NEW_APK_URL"
           if [ -n "$FIREBASE_DB_URL" ]; then
-            CLEAN_URL="${FIREBASE_DB_URL%/}"
-            AUTH_QUERY=""
-            if [ -n "$FIREBASE_DB_SECRET" ]; then
-              AUTH_QUERY="?auth=${FIREBASE_DB_SECRET}"
-            fi
-            curl -s -X PUT -H "Content-Type: application/json" \
-              -d "{\"defaultApkUrl\":\"${NEW_APK_URL}\",\"appName\":\"${NEW_APP_NAME}\",\"packageName\":\"${NEW_PKG_NAME}\",\"updatedAt\":${{ github.run_id }}}" \
-              "${CLEAN_URL}/adminConfig.json${AUTH_QUERY}" >/dev/null || true
-            echo "Synced new APK URL to Firebase adminConfig."
+            python3 - <<'PYEOF'
+          import os, urllib.request, urllib.parse, json
+
+          db_url = (os.environ.get("FIREBASE_DB_URL") or "").rstrip("/")
+          secret = (os.environ.get("FIREBASE_DB_SECRET") or "").strip()
+          target = f"{db_url}/latestBuild.json"
+          if secret:
+              target = f"{target}?auth={urllib.parse.quote(secret)}"
+
+          payload = json.dumps({
+              "latestApkUrl": os.environ.get("NEW_APK_URL", ""),
+              "appName": os.environ.get("NEW_APP_NAME", ""),
+              "packageName": os.environ.get("NEW_PKG_NAME", ""),
+              "tagName": os.environ.get("NEW_TAG_NAME", ""),
+              "runId": os.environ.get("GITHUB_RUN_ID", "")
+          }).encode("utf-8")
+
+          req = urllib.request.Request(
+              target,
+              data=payload,
+              headers={"Content-Type": "application/json"},
+              method="PUT"
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  print("Synced latestBuild metadata to Firebase. Status:", resp.status)
+          except Exception as exc:
+              print("Firebase sync skipped/failed:", exc)
+          PYEOF
           else
             echo "FIREBASE_DB_URL secret not set; copy APK URL from Release or Actions log."
           fi
